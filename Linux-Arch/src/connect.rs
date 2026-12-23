@@ -1,6 +1,6 @@
 use anyhow::Result;
-use image::Luma;
-use qrcode::QrCode;
+use image::{GrayImage, Luma};
+use qrcode::{Color, QrCode};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
@@ -42,11 +42,27 @@ pub fn generate_qr_png(payload: &PairingPayload) -> Result<Vec<u8>> {
     let data = serde_json::to_string(payload)?;
     let code = QrCode::new(data.as_bytes())?;
 
-    let img = code
-        .render::<Luma<u8>>()
-        .min_dimensions(260, 260)
-        .quiet_zone(true)
-        .build();
+    let quiet = 4u32;
+    let modules = code.width() as u32;
+    let scale = (260 / (modules + quiet * 2)).max(1);
+    let img_size = (modules + quiet * 2) * scale;
+
+    let mut img = GrayImage::from_pixel(img_size, img_size, Luma([255u8]));
+    for y in 0..modules {
+        for x in 0..modules {
+            if code[(x as usize, y as usize)] == Color::Dark {
+                for dy in 0..scale {
+                    for dx in 0..scale {
+                        img.put_pixel(
+                            (x + quiet) * scale + dx,
+                            (y + quiet) * scale + dy,
+                            Luma([0u8]),
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     let mut bytes = Vec::new();
     let mut cursor = std::io::Cursor::new(&mut bytes);
