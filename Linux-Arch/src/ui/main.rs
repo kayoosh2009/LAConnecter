@@ -1,5 +1,5 @@
 use iced::widget::{button, column, container, image, row, text, Space};
-use iced::{Alignment, Element, Length, Subscription, Task};
+use iced::{Alignment, Background, Border, Color, Element, Length, Subscription, Task, Theme};
 use tokio::sync::mpsc;
 
 use crate::connect::{
@@ -7,15 +7,27 @@ use crate::connect::{
     DEFAULT_PORT,
 };
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ActiveView {
+    Home,
+    ConnectQr,
+    Settings,
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     RefreshQr,
+    ToggleQr,
+    ToggleSettings,
     ServerEvent(ConnectEvent),
 }
 
 pub struct App {
+    active_view: ActiveView,
     payload: Option<PairingPayload>,
     qr_handle: Option<image::Handle>,
+    connect_icon: image::Handle,
+    setting_icon: image::Handle,
     status: String,
     connected_devices: Vec<String>,
     error: Option<String>,
@@ -24,9 +36,12 @@ pub struct App {
 impl Default for App {
     fn default() -> Self {
         let mut app = Self {
+            active_view: ActiveView::Home,
             payload: None,
             qr_handle: None,
-            status: "Starting server...".to_string(),
+            connect_icon: image::Handle::from_path("assets/icons/connect.png"),
+            setting_icon: image::Handle::from_path("assets/icons/setting.png"),
+            status: "Online".to_string(),
             connected_devices: Vec::new(),
             error: None,
         };
@@ -37,7 +52,11 @@ impl Default for App {
 
 impl App {
     pub fn title(&self) -> String {
-        "HyperConnect".to_string()
+        "LAC - Online".to_string()
+    }
+
+    pub fn theme(&self) -> Theme {
+        Theme::Dark
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -45,9 +64,23 @@ impl App {
             Message::RefreshQr => {
                 self.regenerate_qr();
             }
+            Message::ToggleQr => {
+                self.active_view = if self.active_view == ActiveView::ConnectQr {
+                    ActiveView::Home
+                } else {
+                    ActiveView::ConnectQr
+                };
+            }
+            Message::ToggleSettings => {
+                self.active_view = if self.active_view == ActiveView::Settings {
+                    ActiveView::Home
+                } else {
+                    ActiveView::Settings
+                };
+            }
             Message::ServerEvent(event) => match event {
                 ConnectEvent::Listening { ip, port } => {
-                    self.status = format!("Waiting for phone on {ip}:{port}");
+                    self.status = format!("Waiting on {ip}:{port}");
                     self.error = None;
                 }
                 ConnectEvent::DeviceConnected { name, addr } => {
@@ -78,59 +111,153 @@ impl App {
         })
     }
 
-    pub fn view(&self) -> Element<Message> {
-        let header = text("HyperConnect").size(30);
-        let status = text(&self.status).size(15);
+    pub fn view(&self) -> Element<'_, Message> {
+        let icon_btn_style = |_: &Theme, status: button::Status| {
+            let bg = match status {
+                button::Status::Hovered => Color::from_rgb(0.16, 0.16, 0.16),
+                button::Status::Pressed => Color::from_rgb(0.22, 0.22, 0.22),
+                _ => Color::TRANSPARENT,
+            };
+            button::Style {
+                background: Some(Background::Color(bg)),
+                border: Border {
+                    radius: 8.0.into(),
+                    ..Default::default()
+                },
+                text_color: Color::WHITE,
+                ..Default::default()
+            }
+        };
 
-        let qr_block: Element<Message> = if let Some(handle) = &self.qr_handle {
-            container(image(handle.clone()).width(260).height(260))
-                .padding(12)
+        let connect_btn = button(image(self.connect_icon.clone()).width(22).height(22))
+            .on_press(Message::ToggleQr)
+            .padding(8)
+            .style(icon_btn_style);
+
+        let setting_btn = button(image(self.setting_icon.clone()).width(22).height(22))
+            .on_press(Message::ToggleSettings)
+            .padding(8)
+            .style(icon_btn_style);
+
+        let top_bar = container(
+            row![
+                text("LAC - Online")
+                    .size(20)
+                    .color(Color::from_rgb(0.92, 0.92, 0.92)),
+                Space::with_width(Length::Fill),
+                connect_btn,
+                setting_btn,
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .padding([12, 16])
+        .style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgb(0.05, 0.05, 0.05))),
+            border: Border {
+                color: Color::from_rgb(0.14, 0.14, 0.14),
+                width: 1.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+
+        let body: Element<'_, Message> = match self.active_view {
+            ActiveView::Home => {
+                let devices_list = self
+                    .connected_devices
+                    .iter()
+                    .fold(column![].spacing(8), |col, d| {
+                        col.push(text(format!("• {d}")).size(15))
+                    });
+
+                let mut home = column![text(&self.status)
+                    .size(14)
+                    .color(Color::from_rgb(0.65, 0.65, 0.65))]
+                .spacing(12)
+                .align_x(Alignment::Center);
+
+                if !self.connected_devices.is_empty() {
+                    home = home
+                        .push(Space::with_height(10))
+                        .push(text("Connected Devices").size(18))
+                        .push(devices_list);
+                }
+
+                if let Some(err) = &self.error {
+                    home = home.push(
+                        text(format!("Error: {err}"))
+                            .size(13)
+                            .color(Color::from_rgb(1.0, 0.4, 0.4)),
+                    );
+                }
+
+                home.into()
+            }
+            ActiveView::ConnectQr => {
+                let qr_block: Element<'_, Message> = if let Some(handle) = &self.qr_handle {
+                    container(image(handle.clone()).width(260).height(260))
+                        .padding(10)
+                        .style(|_| container::Style {
+                            background: Some(Background::Color(Color::WHITE)),
+                            border: Border {
+                                radius: 12.0.into(),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        })
+                        .into()
+                } else {
+                    text("No QR code generated").size(14).into()
+                };
+
+                let info_text = if let Some(p) = &self.payload {
+                    format!("{}  |  {}:{}", p.name, p.ip, p.port)
+                } else {
+                    "Local IP unavailable".to_string()
+                };
+
+                column![
+                    text("Scan QR with phone").size(18),
+                    qr_block,
+                    text(info_text)
+                        .size(13)
+                        .color(Color::from_rgb(0.65, 0.65, 0.65)),
+                    button("Refresh QR").on_press(Message::RefreshQr),
+                ]
+                .spacing(14)
+                .align_x(Alignment::Center)
                 .into()
-        } else {
-            text("No QR code generated").size(14).into()
+            }
+            ActiveView::Settings => column![
+                text("Settings").size(20),
+                text("Coming soon...")
+                    .size(14)
+                    .color(Color::from_rgb(0.6, 0.6, 0.6)),
+            ]
+            .spacing(10)
+            .align_x(Alignment::Center)
+            .into(),
         };
 
-        let info_text = if let Some(p) = &self.payload {
-            format!("PC: {}  |  {}:{}", p.name, p.ip, p.port)
-        } else {
-            "Local IP unavailable".to_string()
-        };
-
-        let devices_list = self
-            .connected_devices
-            .iter()
-            .fold(column![].spacing(6), |col, d| {
-                col.push(text(format!("• {d}")).size(14))
-            });
-
-        let mut content = column![
-            header,
-            status,
-            Space::with_height(10),
-            qr_block,
-            text(info_text).size(13),
-            row![button("Refresh QR").on_press(Message::RefreshQr)].spacing(10),
-        ]
-        .spacing(12)
-        .align_x(Alignment::Center);
-
-        if let Some(err) = &self.error {
-            content = content.push(text(format!("Error: {err}")).size(13));
-        }
-
-        if !self.connected_devices.is_empty() {
-            content = content
-                .push(Space::with_height(10))
-                .push(text("Paired Devices").size(18))
-                .push(devices_list);
-        }
+        let content = column![
+            top_bar,
+            container(body)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .center_x(Length::Fill)
+                .center_y(Length::Fill)
+                .padding(24),
+        ];
 
         container(content)
             .width(Length::Fill)
             .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
-            .padding(24)
+            .style(|_| container::Style {
+                background: Some(Background::Color(Color::BLACK)),
+                ..Default::default()
+            })
             .into()
     }
 

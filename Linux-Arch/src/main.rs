@@ -8,6 +8,7 @@ fn main() -> iced::Result {
 
     iced::application(App::title, App::update, App::view)
         .subscription(App::subscription)
-        .window_size((520.0, 620.0))
+        .theme(App::theme)
+        .window_size((640.0, 520.0))
         .run()
 }
